@@ -159,6 +159,18 @@ function printJson(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
+function warnEnvOverrides() {
+  const overrides = [];
+  if (env.AWARENESS_API_KEY) overrides.push('AWARENESS_API_KEY');
+  if (env.AWARENESS_MEMORY_ID) overrides.push('AWARENESS_MEMORY_ID');
+  if (env.AWARENESS_CONNECT_TOKEN) overrides.push('AWARENESS_CONNECT_TOKEN');
+  if (overrides.length) {
+    process.stderr.write(
+      `aw: note: environment variable(s) ${overrides.join(', ')} are set and override ${CONFIG_PATH}\n`,
+    );
+  }
+}
+
 function printNextSteps() {
   console.log('');
   console.log('Next steps:');
@@ -201,6 +213,7 @@ async function cmdStart(rest) {
   console.log(`  memory     : ${out.memory_name} (${out.memory_id})`);
   console.log(`  api key    : ${out.api_key_prefix}… (saved to ${CONFIG_PATH}, chmod 600)`);
   console.log(`  plan       : free allowance, pay-as-you-go when you grow`);
+  warnEnvOverrides();
   printNextSteps();
 }
 
@@ -278,6 +291,7 @@ async function cmdConnect(rest) {
     console.log(`  memory : ${out.memory_name} (${out.memory_id})`);
     console.log(`  account: ${out.email || 'anonymous (bind email anytime with: aw claim --email ...)'}`);
     console.log(`  config : ${CONFIG_PATH}`);
+    warnEnvOverrides();
     printNextSteps();
     return;
   }
