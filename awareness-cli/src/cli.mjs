@@ -24,10 +24,11 @@
 
 import process from 'node:process';
 import { argv, env, exit } from 'node:process';
-import { readFile, mkdir, writeFile, chmod, unlink } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile, readdir, mkdir, writeFile, chmod, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { homedir, hostname } from 'node:os';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const DEFAULT_HOST = 'https://awareness.market';
@@ -178,6 +179,21 @@ function printNextSteps() {
   console.log('  aw record --draft "new finding"       # propose a draft for review');
   console.log('  aw integrate claude-code              # wire your IDE/agent (no key in repo)');
   console.log('  aw status                             # plan, usage and usage balance');
+}
+
+async function httpJson(rt, method, path, { json, headers = {} } = {}) {
+  const finalHeaders = { ...headers };
+  if (rt.apiKey) finalHeaders.Authorization = `Bearer ${rt.apiKey}`;
+  if (json !== undefined) finalHeaders['Content-Type'] = 'application/json';
+  const res = await fetch(`${apiBase(rt.host)}${path}`, {
+    method,
+    headers: finalHeaders,
+    body: json === undefined ? undefined : JSON.stringify(json),
+  });
+  const text = await res.text();
+  let body;
+  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  return { ok: res.ok, status: res.status, body };
 }
 
 // ── New workbench commands ────────────────────────────────────────────────
@@ -848,6 +864,529 @@ async function cmdAgent(rest) {
   }
 }
 
+// ── Knowledge versioning: Markdown workspace pull / push / sync ───────────
+
+const SYNC_STATE_FILE = '.awareness-sync.json';
+
+function sha256(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+async function loadSyncState(dir) {
+  try {
+    const raw = await readFile(join(dir, SYNC_STATE_FILE), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        version: parsed.version || 1,
+        memory_id: parsed.memory_id || null,
+        device_id: parsed.device_id || null,
+        last_sync_at: parsed.last_sync_at || null,
+        cards: parsed.cards && typeof parsed.cards === 'object' ? parsed.cards : {},
+      };
+    }
+  } catch { /* new workspace */ }
+  return { version: 1, memory_id: null, device_id: null, last_sync_at: null, cards: {} };
+}
+
+async function saveSyncState(dir, state) {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, SYNC_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+}
+
+function ensureStateBinding(state, memoryId) {
+  if (state.memory_id && state.memory_id !== memoryId) {
+    die(`sync workspace is bound to memory ${state.memory_id}; use another --dir or remove ${SYNC_STATE_FILE}`);
+  }
+  if (!state.memory_id) state.memory_id = memoryId;
+  if (!state.device_id) {
+    const hostPart = hostname().replace(/[^a-zA-Z0-9-]/g, '').slice(0, 20) || 'host';
+    state.device_id = `aw-cli-${hostPart}-${randomBytes(4).toString('hex')}`;
+  }
+}
+
+function normalizeTags(value) {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v).trim()).filter(Boolean);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed.map((v) => String(v).trim()).filter(Boolean);
+      } catch { /* fall through to comma split */ }
+    }
+    return trimmed.split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+  }
+  return [];
+}
+
+function parseScalar(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (value === 'null' || value === '~') return null;
+  if (
+    value.startsWith('"') || value.startsWith("'") || value.startsWith('[') ||
+    value.startsWith('{') || /^-?\d/.test(value)
+  ) {
+    if (value.startsWith("'")) {
+      return value.length >= 2 ? value.slice(1, -1).replace(/''/g, "'") : value;
+    }
+    try { return JSON.parse(value); } catch { /* plain string */ }
+  }
+  return value;
+}
+
+function serializeCard(card) {
+  const tags = normalizeTags(card.tags);
+  const fields = [
+    ['id', card.id != null && card.id !== '' ? String(card.id) : null],
+    ['title', String(card.title || 'Untitled')],
+    ['category', String(card.category || 'key_point')],
+    ['status', String(card.status || 'open')],
+    ['confidence', Number.isFinite(Number(card.confidence)) ? Number(card.confidence) : 0.7],
+    ['version', card.version != null ? Number(card.version) : 1],
+    ['write_state', String(card.write_state || 'verified')],
+    ['updated_at', card.updated_at ? String(card.updated_at) : null],
+    ['tags', tags],
+  ];
+  const lines = ['---'];
+  for (const [key, value] of fields) {
+    if (value === null || value === undefined) continue;
+    if (key === 'confidence' || key === 'version') lines.push(`${key}: ${value}`);
+    else lines.push(`${key}: ${JSON.stringify(value)}`);
+  }
+  lines.push('---', '');
+  const body = String(card.summary ?? '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
+  return `${lines.join('\n')}\n${body}\n`;
+}
+
+function parseCardFile(content, fallbackTitle) {
+  const text = String(content).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const meta = {};
+  let body = text;
+  let hadFrontmatter = false;
+  if (text.startsWith('---\n')) {
+    const end = text.indexOf('\n---', 4);
+    if (end !== -1) {
+      hadFrontmatter = true;
+      const head = text.slice(4, end);
+      let rest = text.slice(end + 4);
+      if (rest.startsWith('\n')) rest = rest.slice(1);
+      body = rest;
+      let lastKey = null;
+      for (const line of head.split('\n')) {
+        if (!line.trim() || line.trim().startsWith('#')) continue;
+        const match = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+        if (match) {
+          lastKey = match[1];
+          meta[lastKey] = parseScalar(match[2]);
+        } else if (lastKey && /^\s+-\s+/.test(line)) {
+          if (!Array.isArray(meta[lastKey])) meta[lastKey] = [];
+          meta[lastKey].push(parseScalar(line.replace(/^\s+-\s+/, '')));
+        } else if (lastKey && /^\s+/.test(line)) {
+          meta[lastKey] = `${meta[lastKey] ?? ''}\n${line.trim()}`;
+        }
+      }
+    }
+  }
+  let summary = body.trim();
+  let title = typeof meta.title === 'string' && meta.title.trim()
+    ? meta.title.trim()
+    : '';
+  if (!title) {
+    const heading = summary.match(/^#\s+(.+?)(?:\n|$)/);
+    if (heading) {
+      title = heading[1].trim();
+      if (!hadFrontmatter) summary = summary.slice(heading[0].length).trim();
+    }
+  }
+  if (!title) title = fallbackTitle || 'Untitled';
+  const confidence = Number(meta.confidence);
+  const version = Number(meta.version);
+  return {
+    fields: {
+      id: meta.id != null && String(meta.id).trim() ? String(meta.id).trim() : null,
+      title,
+      category: meta.category != null && String(meta.category).trim() ? String(meta.category).trim() : 'key_point',
+      status: meta.status != null && String(meta.status).trim() ? String(meta.status).trim() : 'open',
+      confidence: Number.isFinite(confidence) ? confidence : 0.7,
+      tags: normalizeTags(meta.tags),
+      version: Number.isFinite(version) ? version : null,
+      write_state: meta.write_state != null && String(meta.write_state).trim()
+        ? String(meta.write_state).trim()
+        : 'verified',
+      updated_at: meta.updated_at != null ? String(meta.updated_at) : null,
+    },
+    summary,
+  };
+}
+
+function buildPushPayload(card, cardId) {
+  const payload = {
+    title: card.fields.title,
+    summary: card.summary,
+    category: card.fields.category,
+    status: card.fields.status,
+    confidence: card.fields.confidence,
+    tags: JSON.stringify(card.fields.tags),
+  };
+  if (cardId) payload.id = cardId;
+  return payload;
+}
+
+async function listMarkdownFiles(dir) {
+  const out = [];
+  async function walk(current) {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      if (entry.name === 'node_modules') continue;
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        out.push(full);
+      }
+    }
+  }
+  await walk(dir);
+  return out.sort();
+}
+
+function relativePath(dir, full) {
+  return relative(dir, full).split(sep).join('/');
+}
+
+async function pullKnowledge(rt, dir, state, { force = false } = {}) {
+  ensureStateBinding(state, rt.memoryId);
+  const limit = 200;
+  let offset = 0;
+  const summary = {
+    dir,
+    fetched: 0,
+    written: 0,
+    unchanged: 0,
+    skipped_dirty: 0,
+    dirty_files: [],
+    touched: [],
+    last_sync_at: state.last_sync_at,
+    server_time: null,
+  };
+  let nextCursor = state.last_sync_at;
+  for (let guard = 0; guard < 500; guard += 1) {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (state.last_sync_at) params.set('since', state.last_sync_at);
+    const res = await httpJson(rt, 'GET', `/memories/${rt.memoryId}/cards/sync?${params.toString()}`);
+    if (!res.ok) {
+      die(`pull failed: HTTP ${res.status} ${typeof res.body === 'string' ? res.body : JSON.stringify(res.body)}`);
+    }
+    const data = res.body || {};
+    const cards = Array.isArray(data.cards) ? data.cards : [];
+    if (data.server_time) summary.server_time = data.server_time;
+    summary.fetched += cards.length;
+    for (const card of cards) {
+      if (!card.id) continue;
+      const existingEntry = state.cards[card.id];
+      const rel = existingEntry?.path || `${card.id}.md`;
+      const full = join(dir, rel);
+      let existingContent = null;
+      try { existingContent = await readFile(full, 'utf8'); } catch { /* new file */ }
+      const updatedAt = card.updated_at || null;
+      let dirty = false;
+      if (existingContent !== null) {
+        const localHash = sha256(existingContent);
+        dirty = existingEntry ? localHash !== existingEntry.hash : true;
+      }
+      if (dirty && !force) {
+        summary.skipped_dirty += 1;
+        if (summary.dirty_files.length < 50) summary.dirty_files.push(rel);
+        continue;
+      }
+      if (updatedAt && (!nextCursor || updatedAt > nextCursor)) nextCursor = updatedAt;
+      const nextContent = serializeCard(card);
+      const nextHash = sha256(nextContent);
+      if (
+        existingEntry &&
+        Number(existingEntry.version) === Number(card.version) &&
+        existingContent === nextContent
+      ) {
+        summary.unchanged += 1;
+        state.cards[card.id] = {
+          ...existingEntry,
+          path: rel,
+          version: Number(existingEntry.version),
+          hash: nextHash,
+          updated_at: updatedAt,
+        };
+        continue;
+      }
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, nextContent, 'utf8');
+      state.cards[card.id] = {
+        path: rel,
+        version: Number(card.version ?? 1),
+        hash: nextHash,
+        updated_at: updatedAt,
+      };
+      summary.written += 1;
+      if (summary.touched.length < 100) summary.touched.push(rel);
+    }
+    if (!data.has_more || cards.length === 0) break;
+    offset = Number(data.next_offset ?? offset + cards.length);
+  }
+  state.last_sync_at = nextCursor;
+  await saveSyncState(dir, state);
+  summary.last_sync_at = state.last_sync_at;
+  return summary;
+}
+
+async function pushKnowledge(rt, dir, state) {
+  ensureStateBinding(state, rt.memoryId);
+  const files = await listMarkdownFiles(dir);
+  const summary = {
+    dir,
+    scanned: files.length,
+    created: 0,
+    updated: 0,
+    unchanged: 0,
+    skipped: 0,
+    conflicts: 0,
+    errors: 0,
+    created_cards: [],
+    updated_cards: [],
+    conflict_cards: [],
+    skipped_files: [],
+  };
+  for (const full of files) {
+    const rel = relativePath(dir, full);
+    let content;
+    try { content = await readFile(full, 'utf8'); } catch { continue; }
+    const card = parseCardFile(content, basename(full, '.md'));
+    const hash = sha256(content);
+    const knownId = card.fields.id;
+    try {
+      if (knownId) {
+        const entry = state.cards[knownId];
+        if (!entry) {
+          summary.skipped += 1;
+          summary.skipped_files.push({ path: rel, reason: 'unknown_card_run_pull_first' });
+          continue;
+        }
+        if (entry.hash === hash) {
+          summary.unchanged += 1;
+          continue;
+        }
+        const res = await httpJson(rt, 'POST', `/memories/${rt.memoryId}/cards/sync`, {
+          json: { ...buildPushPayload(card, knownId), device_id: state.device_id },
+          headers: { 'If-Match': String(entry.version) },
+        });
+        if (res.status === 409) {
+          summary.conflicts += 1;
+          summary.conflict_cards.push({
+            card_id: knownId,
+            path: rel,
+            expected_version: entry.version,
+            detail: res.body?.detail ?? res.body,
+          });
+          continue;
+        }
+        if (!res.ok) {
+          summary.errors += 1;
+          summary.skipped_files.push({ path: rel, reason: `http_${res.status}` });
+          continue;
+        }
+        const version = Number(res.body?.version ?? Number(entry.version) + 1);
+        const updatedAt = new Date().toISOString();
+        const nextContent = serializeCard({
+          ...card.fields,
+          id: knownId,
+          version,
+          updated_at: updatedAt,
+          write_state: card.fields.write_state || 'verified',
+          summary: card.summary,
+        });
+        await writeFile(full, nextContent, 'utf8');
+        state.cards[knownId] = {
+          path: entry.path || rel,
+          version,
+          hash: sha256(nextContent),
+          updated_at: updatedAt,
+        };
+        summary.updated += 1;
+        summary.updated_cards.push({ card_id: knownId, version, path: rel });
+      } else {
+        const res = await httpJson(rt, 'POST', `/memories/${rt.memoryId}/cards/sync`, {
+          json: { ...buildPushPayload(card, null), device_id: state.device_id },
+        });
+        if (!res.ok) {
+          summary.errors += 1;
+          summary.skipped_files.push({ path: rel, reason: `http_${res.status}` });
+          continue;
+        }
+        const cardId = String(res.body?.card_id || '');
+        if (!cardId) {
+          summary.errors += 1;
+          summary.skipped_files.push({ path: rel, reason: 'missing_card_id' });
+          continue;
+        }
+        const version = Number(res.body?.version ?? 1);
+        const updatedAt = new Date().toISOString();
+        const nextContent = serializeCard({
+          ...card.fields,
+          id: cardId,
+          version,
+          updated_at: updatedAt,
+          write_state: card.fields.write_state || 'verified',
+          summary: card.summary,
+        });
+        await writeFile(full, nextContent, 'utf8');
+        state.cards[cardId] = {
+          path: rel,
+          version,
+          hash: sha256(nextContent),
+          updated_at: updatedAt,
+        };
+        summary.created += 1;
+        summary.created_cards.push({ card_id: cardId, version, path: rel });
+      }
+    } catch (err) {
+      summary.errors += 1;
+      summary.skipped_files.push({ path: rel, reason: String(err?.message || err) });
+    }
+  }
+  await saveSyncState(dir, state);
+  return summary;
+}
+
+async function syncOnce(rt, dir) {
+  const state = await loadSyncState(dir);
+  const pull = await pullKnowledge(rt, dir, state);
+  const push = await pushKnowledge(rt, dir, state);
+  return { ok: true, at: new Date().toISOString(), memory_id: rt.memoryId, pull, push };
+}
+
+function printPushSummary(push) {
+  console.log(
+    `Pushed: ${push.created} created, ${push.updated} updated, ${push.unchanged} unchanged, ` +
+    `${push.conflicts} conflict(s)${push.skipped ? `, ${push.skipped} skipped` : ''}`,
+  );
+  for (const conflict of push.conflict_cards) {
+    console.log(`  conflict: ${conflict.card_id} (local version ${conflict.expected_version}) — ` +
+      'run "aw pull --force" or resolve it in the console');
+  }
+  for (const item of push.skipped_files.slice(0, 10)) {
+    console.log(`  skipped: ${item.path} (${item.reason})`);
+  }
+}
+
+async function cmdPull(rest) {
+  const { flags } = parseFlags(rest);
+  const rt = await runtime(flags);
+  requireKey(rt);
+  requireMemory(rt);
+  const dir = resolve(process.cwd(), String(flags.dir || 'knowledge'));
+  const state = await loadSyncState(dir);
+  const out = await pullKnowledge(rt, dir, state, { force: Boolean(flags.force) });
+  if (flags.json) { printJson(out); return; }
+  console.log(
+    `Pulled ${out.fetched} card(s): ${out.written} written, ${out.unchanged} unchanged` +
+    `${out.skipped_dirty ? `, ${out.skipped_dirty} skipped (local edits)` : ''}`,
+  );
+  if (out.skipped_dirty) {
+    console.log(`Local edits kept in: ${out.dirty_files.join(', ')} — run "aw push" or "aw pull --force"`);
+  }
+  console.log(`Workspace: ${out.dir}  cursor: ${out.last_sync_at || '-'}`);
+}
+
+async function cmdPush(rest) {
+  const { flags } = parseFlags(rest);
+  const rt = await runtime(flags);
+  requireKey(rt);
+  requireMemory(rt);
+  const dir = resolve(process.cwd(), String(flags.dir || 'knowledge'));
+  const state = await loadSyncState(dir);
+  const out = await pushKnowledge(rt, dir, state);
+  if (flags.json) { printJson(out); return; }
+  printPushSummary(out);
+  if (out.errors > 0) process.exitCode = 1;
+}
+
+async function cmdSync(rest) {
+  const { flags } = parseFlags(rest);
+  const rt = await runtime(flags);
+  requireKey(rt);
+  requireMemory(rt);
+  const dir = resolve(process.cwd(), String(flags.dir || 'knowledge'));
+  if (flags.watch) {
+    const interval = Math.max(5, Number(flags.interval || 30));
+    let stopping = false;
+    const stop = () => { stopping = true; };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    if (!flags.json) console.log(`Watching ${dir} every ${interval}s (Ctrl+C to stop)…`);
+    while (!stopping) {
+      try {
+        const out = await syncOnce(rt, dir);
+        if (flags.json) console.log(JSON.stringify(out));
+        else {
+          console.log(`[${new Date().toISOString()}] pulled=${out.pull.written} ` +
+            `pushed=${out.push.created + out.push.updated} conflicts=${out.push.conflicts}`);
+        }
+      } catch (err) {
+        process.stderr.write(`aw sync: ${err?.message || err}\n`);
+      }
+      await new Promise((r) => setTimeout(r, interval * 1000));
+    }
+    return;
+  }
+  const out = await syncOnce(rt, dir);
+  if (flags.json) { printJson(out); return; }
+  console.log(
+    `Sync complete: pulled ${out.pull.written} file(s), ` +
+    `pushed ${out.push.created + out.push.updated} card(s), conflicts ${out.push.conflicts}`,
+  );
+  printPushSummary(out.push);
+  if (out.push.errors > 0) process.exitCode = 1;
+}
+
+async function cmdConflicts(rest) {
+  const { flags } = parseFlags(rest);
+  const rt = await runtime(flags);
+  requireKey(rt);
+  requireMemory(rt);
+  const limit = Math.max(1, Math.min(200, Number(flags.limit || 50)));
+  const out = await request(
+    rt,
+    'GET',
+    `/memories/${rt.memoryId}/sync-conflicts?resolved=false&limit=${limit}`,
+  );
+  if (flags.json) { printJson(out); return; }
+  const conflicts = out?.conflicts || [];
+  if (!conflicts.length) {
+    console.log('No unresolved sync conflicts.');
+    return;
+  }
+  console.log(`${conflicts.length} unresolved sync conflict(s):`);
+  for (const conflict of conflicts) {
+    const created = typeof conflict.created_at === 'string'
+      ? conflict.created_at
+      : (conflict.created_at ? JSON.stringify(conflict.created_at) : '-');
+    console.log(`- ${conflict.id}  card=${conflict.card_id}  type=${conflict.conflict_type}  ` +
+      `device=${conflict.device_id || '-'}  created=${created}`);
+  }
+  console.log('Resolve them in the console memory page (Sync conflicts) or via the sync-conflicts API.');
+}
+
 function defaultConfigPath(client) {
   const home = homedir();
   if (client === 'cursor') return join(home, '.cursor', 'mcp.json');
@@ -883,6 +1422,13 @@ Knowledge & agents:
   aw mcp                            Stdio MCP bridge (used by IDEs)
   aw doctor [--json]                Diagnose config / network / auth / memory
 
+Knowledge versioning (Git-style local workspace):
+  aw pull [--dir knowledge] [--force] [--json]   Pull verified cards into Markdown files
+  aw push [--dir knowledge] [--json]             Push local edits (optimistic lock → conflicts on 409)
+  aw sync [--dir knowledge] [--watch] [--interval 30] [--json]
+                                    Pull + push in one step; --watch auto-syncs on an interval
+  aw conflicts [--limit N] [--json] List unresolved sync conflicts
+
 Account / marketplace:
   aw balance | aw recall "<query>" | aw pack {install|list|publish} | aw agent {list|install}
 `;
@@ -903,12 +1449,16 @@ async function main() {
     case 'doctor':   await cmdDoctor(rest); break;
     case 'integrate': await cmdIntegrate(rest); break;
     case 'mcp':      await cmdMcp(rest); break;
+    case 'pull':     await cmdPull(rest); break;
+    case 'push':     await cmdPush(rest); break;
+    case 'sync':     await cmdSync(rest); break;
+    case 'conflicts': await cmdConflicts(rest); break;
     case 'balance':  await cmdBalance(rest); break;
     case 'pack':     await cmdPack(rest); break;
     case 'agent':    await cmdAgent(rest); break;
     case '-v':
     case '--version':
-      console.log('0.3.0');
+      console.log('0.4.0');
       break;
     case '-h':
     case '--help':

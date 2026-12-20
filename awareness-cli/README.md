@@ -48,6 +48,52 @@ aw integrate --print         # print snippet for any other client
 The MCP bridge reads the API key from `~/.awareness/config.json`; the key is never written into the
 project config. `aw mcp` speaks stdio JSON-RPC and forwards to the hosted Streamable HTTP MCP endpoint.
 
+## Knowledge versioning — Git-style Markdown workspace
+
+Once connected, pull verified knowledge cards into a local Markdown folder, edit them like any repo
+files, and push changes back with optimistic locking:
+
+```bash
+aw pull --dir knowledge          # download verified cards as knowledge/<card_id>.md
+aw push --dir knowledge          # push local edits (sends If-Match: <version>)
+aw sync --dir knowledge          # pull + push in one step
+aw sync --dir knowledge --watch --interval 30   # auto pull/push every 30s
+aw conflicts                     # list unresolved 409 sync conflicts
+```
+
+Each file uses frontmatter that carries the cloud version metadata:
+
+```markdown
+---
+id: "kc_abc123"
+title: "Contract review rule"
+category: "decision"
+status: "open"
+confidence: 0.9
+version: 3
+write_state: "verified"
+updated_at: "2026-12-21T08:00:00+00:00"
+tags: ["legal","review"]
+---
+
+Client contracts require human legal review before redlines are sent.
+```
+
+How it maps to Git-like version control:
+
+- **Pull** only returns `write_state=verified` cards (draft proposals stay in the Review queue).
+  `aw pull` skips files with local edits; use `--force` to overwrite them.
+- **Push** detects changed Markdown files and sends `If-Match: <version>` to the card sync API.
+  If the cloud version advanced (another device / the console edited the same card), the API returns
+  `409` and records a sync conflict (visible via `aw conflicts` and the console Sync conflicts panel).
+- **New files** (without an `id`) become new cards; the CLI writes the returned `id` and `version`
+  back into the file. Keep the CLI device id out of Git by adding `.awareness-sync.json` to
+  `.gitignore` when you commit the `knowledge/` folder.
+- **Auto sync** with `aw sync --watch` polls at the chosen interval — suitable for background
+  terminals, launchd/systemd, or CI jobs.
+- Agent/API proposals should still go through `aw record --draft` / MCP `as_draft` so they enter the
+  Draft → Verify → Archive review flow.
+
 ## Commands
 
 | Command | Purpose |
@@ -64,6 +110,10 @@ project config. `aw mcp` speaks stdio JSON-RPC and forwards to the hosted Stream
 | `aw integrate <ide>` | Configure MCP via local stdio bridge |
 | `aw mcp` | Stdio MCP bridge |
 | `aw doctor [--json]` | Diagnose config / network / auth / memory |
+| `aw pull [--dir knowledge] [--force] [--json]` | Pull verified cards into Markdown files |
+| `aw push [--dir knowledge] [--json]` | Push local Markdown edits with optimistic locking |
+| `aw sync [--dir knowledge] [--watch] [--interval 30] [--json]` | Pull + push; optional auto-sync loop |
+| `aw conflicts [--limit N] [--json]` | List unresolved sync conflicts |
 | `aw balance` / `aw recall` / `aw pack` / `aw agent` | Legacy marketplace & credits commands |
 
 Environment overrides:

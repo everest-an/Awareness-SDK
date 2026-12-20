@@ -3,7 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,11 @@ let tmpDir;
 let configPath;
 let lastInsightsBody = null;
 let lastContextUrl = null;
+let syncCards = [];
+let syncConflicts = [];
+let lastSyncPullUrl = null;
+let lastSyncPush = null;
+let nextSyncCardSeq = 0;
 
 function startServer() {
   return new Promise((resolve) => {
@@ -87,6 +92,65 @@ function startServer() {
       }
       if (req.method === "GET" && url.pathname === "/api/v1/memories/m1/insights/proposals") {
         return send(200, { total: 0, pending_total: 0, proposals: [] });
+      }
+      if (req.method === "GET" && url.pathname === "/api/v1/memories/m1/cards/sync") {
+        assert.equal(req.headers.authorization, "Bearer aw_test_key");
+        lastSyncPullUrl = req.url;
+        const since = url.searchParams.get("since");
+        const includeDrafts = url.searchParams.get("include_drafts") === "true";
+        const limit = Number(url.searchParams.get("limit") || 50);
+        const offset = Number(url.searchParams.get("offset") || 0);
+        let visible = syncCards.filter(
+          (c) => includeDrafts || (c.write_state || "verified") === "verified",
+        );
+        if (since) visible = visible.filter((c) => String(c.updated_at || "") > since);
+        const total = visible.length;
+        visible = visible.slice(offset, offset + limit);
+        return send(200, {
+          cards: visible,
+          count: visible.length,
+          has_more: offset + visible.length < total,
+          next_offset: offset + visible.length,
+          server_time: new Date().toISOString(),
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/api/v1/memories/m1/cards/sync") {
+        assert.equal(req.headers.authorization, "Bearer aw_test_key");
+        lastSyncPush = { body, ifMatch: req.headers["if-match"] || null };
+        const now = new Date().toISOString();
+        if (body.id) {
+          const idx = syncCards.findIndex((c) => c.id === body.id);
+          if (idx === -1) return send(404, { detail: "not found" });
+          const current = syncCards[idx];
+          if (req.headers["if-match"] && Number(req.headers["if-match"]) !== Number(current.version)) {
+            return send(409, {
+              detail: {
+                error: "Version mismatch",
+                card_id: body.id,
+                expected_version: Number(req.headers["if-match"]),
+                actual_version: current.version,
+              },
+            });
+          }
+          const updated = { ...current, ...body, id: body.id, version: Number(current.version) + 1, updated_at: now };
+          syncCards[idx] = updated;
+          return send(200, { status: "updated", card_id: body.id, version: updated.version });
+        }
+        nextSyncCardSeq += 1;
+        const newId = `kc_cli_${nextSyncCardSeq}`;
+        const created = {
+          ...body,
+          id: newId,
+          version: 1,
+          updated_at: now,
+          write_state: body.write_state || "verified",
+        };
+        syncCards.push(created);
+        return send(200, { status: "created", card_id: newId, version: 1 });
+      }
+      if (req.method === "GET" && url.pathname === "/api/v1/memories/m1/sync-conflicts") {
+        assert.equal(req.headers.authorization, "Bearer aw_test_key");
+        return send(200, { conflicts: syncConflicts, count: syncConflicts.length });
       }
       if (req.method === "POST" && url.pathname === "/mcp") {
         assert.equal(req.headers.authorization, "Bearer aw_test_key");
@@ -248,4 +312,133 @@ test("legacy record fails clearly when no key/config is present", async () => {
   });
   assert.equal(r.code, 1);
   assert.match(r.stderr, /AWARENESS_API_KEY not set/);
+});
+
+test("pull writes verified cards as markdown and records sync cursor", async () => {
+  await runCli(["start", "--json"]);
+  syncCards = [
+    {
+      id: "kc_sync_1", title: "Contract rule", summary: "Keep human review",
+      category: "decision", status: "open", confidence: 0.9, tags: ["legal", "review"],
+      version: 3, updated_at: "2026-12-20T10:00:00+00:00", write_state: "verified",
+    },
+    {
+      id: "kc_draft_1", title: "Draft only", summary: "Should not pull",
+      category: "key_point", status: "open", confidence: 0.7, tags: [], version: 1,
+      updated_at: "2026-12-20T11:00:00+00:00", write_state: "draft",
+    },
+  ];
+  syncConflicts = [];
+  const dir = join(tmpDir, "kb-pull");
+  const r = await runCli(["pull", "--dir", dir, "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.fetched, 1);
+  assert.equal(out.written, 1);
+  const md = await readFile(join(dir, "kc_sync_1.md"), "utf8");
+  assert.match(md, /id: "kc_sync_1"/);
+  assert.match(md, /version: 3/);
+  assert.match(md, /Keep human review/);
+  await assert.rejects(readFile(join(dir, "kc_draft_1.md"), "utf8"));
+  const state = JSON.parse(await readFile(join(dir, ".awareness-sync.json"), "utf8"));
+  assert.equal(state.memory_id, "m1");
+  assert.equal(state.cards.kc_sync_1.version, 3);
+  assert.equal(state.last_sync_at, "2026-12-20T10:00:00+00:00");
+
+  const r2 = await runCli(["pull", "--dir", dir, "--json"]);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(JSON.parse(r2.stdout).fetched, 0);
+  assert.match(lastSyncPullUrl, /since=2026-12-20T10%3A00%3A00%2B00%3A00/);
+});
+
+test("push updates edited markdown with If-Match and surfaces 409 conflicts", async () => {
+  await runCli(["start", "--json"]);
+  syncCards = [{
+    id: "kc_sync_2", title: "Renewal rule", summary: "Old summary",
+    category: "key_point", status: "open", confidence: 0.8, tags: ["ops"],
+    version: 2, updated_at: "2026-12-20T10:00:00+00:00", write_state: "verified",
+  }];
+  const dir = join(tmpDir, "kb-push");
+  assert.equal((await runCli(["pull", "--dir", dir, "--json"])).code, 0);
+  const file = join(dir, "kc_sync_2.md");
+  let content = await readFile(file, "utf8");
+  content = content.replace("Old summary", "New local summary");
+  await writeFile(file, content, "utf8");
+
+  const pushed = await runCli(["push", "--dir", dir, "--json"]);
+  assert.equal(pushed.code, 0, pushed.stderr);
+  const out = JSON.parse(pushed.stdout);
+  assert.equal(out.updated, 1);
+  assert.equal(lastSyncPush.ifMatch, "2");
+  assert.equal(lastSyncPush.body.summary, "New local summary");
+  assert.equal(out.updated_cards[0].version, 3);
+  let state = JSON.parse(await readFile(join(dir, ".awareness-sync.json"), "utf8"));
+  assert.equal(state.cards.kc_sync_2.version, 3);
+  assert.match(await readFile(file, "utf8"), /version: 3/);
+
+  // Simulate another device updating the same card, then edit locally → 409.
+  syncCards[0].version = 5;
+  syncCards[0].summary = "Remote changed";
+  content = (await readFile(file, "utf8")).replace("New local summary", "Second local edit");
+  await writeFile(file, content, "utf8");
+  const conflictRun = await runCli(["push", "--dir", dir, "--json"]);
+  assert.equal(conflictRun.code, 0, conflictRun.stderr);
+  const conflictOut = JSON.parse(conflictRun.stdout);
+  assert.equal(conflictOut.conflicts, 1);
+  assert.equal(conflictOut.conflict_cards[0].card_id, "kc_sync_2");
+  assert.equal(conflictOut.conflict_cards[0].expected_version, 3);
+  state = JSON.parse(await readFile(join(dir, ".awareness-sync.json"), "utf8"));
+  assert.equal(state.cards.kc_sync_2.version, 3);
+  assert.match(await readFile(file, "utf8"), /Second local edit/);
+});
+
+test("push creates cards from new markdown notes and rewrites frontmatter", async () => {
+  await runCli(["start", "--json"]);
+  syncCards = [];
+  nextSyncCardSeq = 0;
+  const dir = join(tmpDir, "kb-new");
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, "renewal-checklist.md");
+  await writeFile(file, "# Renewal checklist\n\nCheck auto-renewal clause before signing.\n", "utf8");
+
+  const r = await runCli(["push", "--dir", dir, "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.created, 1);
+  assert.equal(out.created_cards[0].card_id, "kc_cli_1");
+  const md = await readFile(file, "utf8");
+  assert.match(md, /id: "kc_cli_1"/);
+  assert.match(md, /title: "Renewal checklist"/);
+  assert.match(md, /Check auto-renewal clause before signing\./);
+  assert.equal(lastSyncPush.body.category, "key_point");
+  assert.equal(lastSyncPush.body.status, "open");
+  assert.equal(lastSyncPush.body.tags, "[]");
+
+  const r2 = await runCli(["push", "--dir", dir, "--json"]);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(JSON.parse(r2.stdout).unchanged, 1);
+});
+
+test("sync pulls then pushes and conflicts lists unresolved conflicts", async () => {
+  await runCli(["start", "--json"]);
+  syncCards = [{
+    id: "kc_sync_3", title: "Sync card", summary: "Base",
+    category: "insight", status: "open", confidence: 0.75, tags: [],
+    version: 1, updated_at: "2026-12-21T01:00:00+00:00", write_state: "verified",
+  }];
+  syncConflicts = [{
+    id: "sc_1", card_id: "kc_sync_3", conflict_type: "version_mismatch",
+    device_id: "dev-x", created_at: "2026-12-21T01:00:00+00:00",
+  }];
+  const dir = join(tmpDir, "kb-sync");
+  const r = await runCli(["sync", "--dir", dir, "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.pull.written, 1);
+  assert.equal(out.push.unchanged, 1);
+  const c = await runCli(["conflicts", "--json"]);
+  assert.equal(c.code, 0, c.stderr);
+  const conflictOut = JSON.parse(c.stdout);
+  assert.equal(conflictOut.count, 1);
+  assert.equal(conflictOut.conflicts[0].id, "sc_1");
 });
