@@ -1,8 +1,9 @@
 {
   "name": "@awareness.market/cli",
-  "version": "0.2.0",
-  "description": "Awareness Memory command-line client — record, recall, install agents/packs, check balance.",
+  "version": "0.3.0",
+  "description": "Awareness Workbench CLI — instant cloud AI Database, context, draft knowledge, MCP bridge and marketplace.",
   "bin": {
+    "aw": "src/cli.mjs",
     "awareness": "src/cli.mjs"
   },
   "type": "module",
