@@ -201,7 +201,7 @@ async function httpJson(rt, method, path, { json, headers = {} } = {}) {
 async function cmdStart(rest) {
   const { flags } = parseFlags(rest);
   const rt = await runtime(flags);
-  const out = await request(rt, 'POST', '/onboarding/instant', {
+  const out = await request(rt, 'POST', '/onboarding/instant?src=cli', {
     json: {},
     bearer: null,
   });
