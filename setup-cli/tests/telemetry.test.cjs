@@ -34,6 +34,7 @@ test("buildSetupCompletedEvent only emits whitelisted properties", () => {
   assert.equal(event.properties.tool_name, "setup");
   assert.equal(event.properties.success, 1);
   assert.equal(event.properties.mode, "local");
+  assert.equal(event.properties.source, "setup_cli");
   assert.equal(event.properties.step_number, 5);
   assert.equal(event.properties.scope, "cursor,claude-code,codex,windsurf");
   assert.equal(event.properties.daemon_version, "0.6.1");
@@ -52,6 +53,7 @@ test("sendSetupCompleted posts to the telemetry endpoint", async () => {
     mode: "cloud",
     ides: ["cursor"],
     version: "0.6.1",
+    source: "github_readme",
     fetchImpl,
     env: {
       AWARENESS_TELEMETRY_ENDPOINT: "https://example.test/api/v1",
@@ -65,7 +67,14 @@ test("sendSetupCompleted posts to the telemetry endpoint", async () => {
   const body = JSON.parse(calls[0].init.body);
   assert.equal(body.events.length, 1);
   assert.equal(body.events[0].properties.mode, "cloud");
+  assert.equal(body.events[0].properties.source, "github_readme");
   assert.equal(body.events[0].properties.scope, "cursor");
+});
+
+test("sanitizeSource rejects unsafe attribution values", () => {
+  assert.equal(telemetry.sanitizeSource("github_readme"), "github_readme");
+  assert.equal(telemetry.sanitizeSource("bad value!"), "setup_cli");
+  assert.equal(telemetry.sanitizeSource(""), "setup_cli");
 });
 
 test("sendSetupCompleted is silent when disabled or opted out", async () => {

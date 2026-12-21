@@ -472,6 +472,7 @@ npx @awareness.market/setup --no-telemetry  Disable anonymous setup telemetry (e
   npx @awareness.market/setup --logout        Clear saved credentials
   npx @awareness.market/setup doctor          Run diagnostic checks on all channels
   npx @awareness.market/setup --api-base <url> Use custom API base URL
+  npx @awareness.market/setup --src <tag>     Attribution tag (default: setup_cli; env: AWARENESS_SOURCE)
 
 Modes:
   Default (local):  Runs a local Awareness daemon on port ${LOCAL_DAEMON_PORT}.
@@ -886,6 +887,8 @@ export async function main(argv = process.argv.slice(2)) {
   const apiKeyArg = readArg("--api-key");
   const memoryIdArg = readArg("--memory-id");
   const mcpUrlArg = readArg("--mcp-url");
+  const rawSource = (readArg("--src") || readArg("--source") || process.env.AWARENESS_SOURCE || "setup_cli").trim();
+  const source = /^[A-Za-z0-9._:-]{1,48}$/.test(rawSource) ? rawSource : "setup_cli";
 
   // --- Determine mode: local (default) vs cloud ---
   // Cloud mode if: --cloud flag, OR explicit --api-key/--mcp-url provided
@@ -897,7 +900,7 @@ export async function main(argv = process.argv.slice(2)) {
   // LOCAL MODE (default): start daemon, sync rules + MCP with local URL
   // =========================================================================
   if (isLocalMode) {
-    return await runLocalMode({ argv, dryRun, force, ask, isInteractive });
+    return await runLocalMode({ argv, dryRun, force, ask, isInteractive, source });
   }
 
   // =========================================================================
@@ -914,7 +917,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   if (!noAuth && !hasExplicitMcpArgs && !dryRun) {
     // Run auth flow
-    const creds = await runAuthFlow(apiBaseArg, { prompt: ask });
+    const creds = await runAuthFlow(apiBaseArg, { prompt: ask, source });
     if (creds) {
       authApiKey = creds.api_key;
       authApiBase = creds.api_base || apiBaseArg;
@@ -981,6 +984,7 @@ export async function main(argv = process.argv.slice(2)) {
       mode: "cloud",
       ides: ideTargets,
       version: readSetupVersion(),
+      source,
       disabled: argv.includes("--no-telemetry"),
     });
   }
@@ -992,7 +996,7 @@ export async function main(argv = process.argv.slice(2)) {
 // Local mode implementation
 // ---------------------------------------------------------------------------
 
-async function runLocalMode({ argv, dryRun, force, ask, isInteractive }) {
+async function runLocalMode({ argv, dryRun, force, ask, isInteractive, source = "setup_cli" }) {
   console.log("\n🏠 Awareness Local Mode");
   console.log("Your memories stay on your machine. No account needed.\n");
 
@@ -1104,6 +1108,7 @@ async function runLocalMode({ argv, dryRun, force, ask, isInteractive }) {
       mode: "local",
       ides: ideTargets,
       version: readSetupVersion(),
+      source,
       disabled: argv.includes("--no-telemetry"),
     });
   }

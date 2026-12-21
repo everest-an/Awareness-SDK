@@ -262,7 +262,7 @@ export function formatTokenSavings(savings) {
  * Returns { apiKey, apiBase } on success, or null if skipped/failed.
  */
 export async function runAuthFlow(apiBase = DEFAULT_API_BASE, options = {}) {
-  const { prompt } = options;
+  const { prompt, source } = options;
 
   // Check existing credentials
   const existing = loadCredentials();
@@ -281,7 +281,12 @@ export async function runAuthFlow(apiBase = DEFAULT_API_BASE, options = {}) {
     return null;
   }
 
-  const verificationUrl = `${authData.verification_uri}?code=${encodeURIComponent(authData.user_code)}`;
+  const safeSource = /^[A-Za-z0-9._:-]{1,48}$/.test(String(source || '').trim())
+    ? String(source).trim()
+    : '';
+  const verificationUrl =
+    `${authData.verification_uri}?code=${encodeURIComponent(authData.user_code)}` +
+    (safeSource ? `&src=${encodeURIComponent(safeSource)}` : '');
 
   // Decide headless-ness. Honor explicit env var, auto-detect SSH/no-TTY/etc.
   const headless = isHeadlessEnv();

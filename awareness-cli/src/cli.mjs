@@ -48,7 +48,10 @@ function parseFlags(args) {
   const rest = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--json' || a === '--draft' || a === '--print' || a === '--global' || a === '--tenant') {
+    if (
+      a === '--json' || a === '--draft' || a === '--print' || a === '--global' ||
+      a === '--tenant' || a === '--import-local' || a === '--dry-run'
+    ) {
       flags[a.slice(2)] = true;
     } else if (a.startsWith('--')) {
       const name = a.slice(2);
@@ -181,6 +184,195 @@ function printNextSteps() {
   console.log('  aw status                             # plan, usage and usage balance');
 }
 
+// ── Local → cloud migration ────────────────────────────────────────────────
+
+function parseLocalMarkdown(raw) {
+  const text = String(raw || '').replace(/^\uFEFF/, '');
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!match) return { frontmatter: {}, body: text.trim() };
+  const fm = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    let val = line.slice(idx + 1).trim();
+    if (!key) continue;
+    if (val.startsWith('[') && val.endsWith(']')) {
+      val = val.slice(1, -1).split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+    } else if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1).replace(/\\"/g, '"');
+    } else if (val === 'null') val = null;
+    else if (val === 'true') val = true;
+    else if (val === 'false') val = false;
+    fm[key] = val;
+  }
+  return { frontmatter: fm, body: (match[2] || '').trim() };
+}
+
+async function listLocalMarkdownFiles(dir) {
+  const out = [];
+  async function walk(current) {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.md') && !/^(README|INDEX)\.md$/i.test(entry.name)) {
+        out.push(full);
+      }
+    }
+  }
+  await walk(dir);
+  return out.sort();
+}
+
+function resolveLocalAwarenessDir(flags) {
+  const explicit = flags['local-dir'] || flags.dir;
+  const candidates = [];
+  if (explicit) {
+    const p = resolve(String(explicit));
+    candidates.push(join(p, '.awareness'), p);
+  } else {
+    candidates.push(join(process.cwd(), '.awareness'), join(homedir(), '.awareness'));
+  }
+  for (const dir of candidates) {
+    if (!existsSync(dir)) continue;
+    for (const sub of ['memories', 'knowledge', 'cards', 'journal']) {
+      if (existsSync(join(dir, sub))) return dir;
+    }
+  }
+  return null;
+}
+
+async function collectLocalRows(awarenessDir) {
+  const rows = [];
+  for (const sub of ['memories', 'knowledge', 'cards', 'journal']) {
+    const dir = join(awarenessDir, sub);
+    if (!existsSync(dir)) continue;
+    for (const file of await listLocalMarkdownFiles(dir)) {
+      let raw;
+      try { raw = await readFile(file, 'utf8'); } catch { continue; }
+      const { frontmatter: fm, body } = parseLocalMarkdown(raw);
+      const content = body.trim();
+      if (content.length < 5) continue;
+      const rel = relative(awarenessDir, file).replace(/\\/g, '/');
+      const heading = content.split(/\r?\n/).find((line) => /^#\s+/.test(line));
+      const title = String(fm.title || (heading ? heading.replace(/^#+\s*/, '') : basename(file, '.md')));
+      const metadata = {
+        migrated_from: 'local',
+        local_path: rel,
+        title: title.slice(0, 200),
+        category: fm.category || (sub === 'cards' ? 'knowledge' : sub === 'journal' ? 'journal' : 'memory'),
+        source: fm.source || 'local_import',
+      };
+      if (Array.isArray(fm.tags)) metadata.tags = fm.tags.slice(0, 20).map(String);
+      else if (typeof fm.tags === 'string' && fm.tags.trim()) {
+        metadata.tags = fm.tags.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+      for (const key of ['type', 'session_id', 'agent_role', 'created_at', 'updated_at']) {
+        if (fm[key] != null && fm[key] !== '') metadata[key] = fm[key];
+      }
+      rows.push({
+        content,
+        metadata,
+        _key: `${rel}:${createHash('sha256').update(content).digest('hex').slice(0, 16)}`,
+      });
+    }
+  }
+  return rows;
+}
+
+async function loadImportState() {
+  try {
+    return JSON.parse(await readFile(join(dirname(CONFIG_PATH), 'local-import-state.json'), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveImportState(state) {
+  try {
+    await mkdir(dirname(CONFIG_PATH), { recursive: true });
+    await writeFile(
+      join(dirname(CONFIG_PATH), 'local-import-state.json'),
+      `${JSON.stringify(state, null, 2)}\n`,
+      'utf8',
+    );
+  } catch { /* best-effort */ }
+}
+
+async function runLocalImport(rt, flags) {
+  const awarenessDir = resolveLocalAwarenessDir(flags);
+  if (!awarenessDir) {
+    die('No local .awareness directory found (pass --local-dir <project-dir>)');
+  }
+  const allRows = await collectLocalRows(awarenessDir);
+  const state = await loadImportState();
+  const scope = `${rt.memoryId}`;
+  const seen = new Set(Array.isArray(state[scope]) ? state[scope] : []);
+  const fresh = allRows.filter((row) => flags.force || !seen.has(row._key));
+  const skipped = allRows.length - fresh.length;
+  const summary = {
+    local_dir: awarenessDir,
+    discovered: allRows.length,
+    skipped,
+    uploaded: 0,
+    dry_run: Boolean(flags['dry-run']),
+  };
+  if (!fresh.length) return summary;
+  const lines = `${fresh.map(({ _key, ...row }) => JSON.stringify(row)).join('\n')}\n`;
+  if (flags['dry-run']) {
+    summary.would_upload = fresh.length;
+    summary.bytes = Buffer.byteLength(lines);
+    return summary;
+  }
+  const form = new FormData();
+  form.append('file', new Blob([lines], { type: 'application/x-ndjson' }), 'awareness-local-export.jsonl');
+  form.append('format_hint', 'jsonl');
+  form.append('preserve_metadata', 'true');
+  form.append('async_import', 'true');
+  const res = await fetch(
+    `${apiBase(rt.host)}/memories/${encodeURIComponent(rt.memoryId)}/import`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${rt.apiKey}` },
+      body: form,
+    },
+  );
+  const text = await res.text();
+  let body;
+  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  if (!res.ok) {
+    const detail = typeof body === 'string' ? body : JSON.stringify(body);
+    die(`HTTP ${res.status} /memories/${rt.memoryId}/import → ${detail}`, res.status >= 500 ? 2 : 1);
+  }
+  summary.uploaded = fresh.length;
+  summary.remote = body;
+  state[scope] = [...seen, ...fresh.map((row) => row._key)];
+  await saveImportState(state);
+  return summary;
+}
+
+async function cmdImportLocal(rest) {
+  const { flags } = parseFlags(rest);
+  const rt = await runtime(flags);
+  requireKey(rt);
+  requireMemory(rt);
+  const summary = await runLocalImport(rt, flags);
+  if (flags.json) {
+    printJson(summary);
+    return;
+  }
+  console.log(`Local migration ${summary.dry_run ? '(dry run)' : 'complete'}: ${summary.local_dir}`);
+  console.log(`  discovered: ${summary.discovered} · uploaded: ${summary.uploaded} · skipped: ${summary.skipped}`);
+  if (summary.dry_run) console.log(`  would upload: ${summary.would_upload} rows (${summary.bytes} bytes)`);
+  else printNextSteps();
+}
+
 async function httpJson(rt, method, path, { json, headers = {} } = {}) {
   const finalHeaders = { ...headers };
   if (rt.apiKey) finalHeaders.Authorization = `Bearer ${rt.apiKey}`;
@@ -296,10 +488,14 @@ async function cmdConnect(rest) {
       email: out.email || null,
       connected_at: new Date().toISOString(),
     });
+    const connectedRt = { ...rt, apiKey: out.api_key, memoryId: out.memory_id };
+    let localImport = null;
+    if (flags['import-local']) localImport = await runLocalImport(connectedRt, flags);
     if (flags.json) {
       printJson({
         connected: true, user_id: out.user_id, memory_id: out.memory_id,
         memory_name: out.memory_name, host: rt.host, config: CONFIG_PATH,
+        ...(localImport ? { local_import: localImport } : {}),
       });
       return;
     }
@@ -307,6 +503,9 @@ async function cmdConnect(rest) {
     console.log(`  memory : ${out.memory_name} (${out.memory_id})`);
     console.log(`  account: ${out.email || 'anonymous (bind email anytime with: aw claim --email ...)'}`);
     console.log(`  config : ${CONFIG_PATH}`);
+    if (localImport) {
+      console.log(`  local  : ${localImport.uploaded} migrated · ${localImport.skipped} skipped (${localImport.local_dir})`);
+    }
     warnEnvOverrides();
     printNextSteps();
     return;
@@ -327,6 +526,13 @@ async function cmdConnect(rest) {
     connected_at: new Date().toISOString(),
   });
   console.log(`Connected. memory=${picked.name} (${picked.id}) saved to ${CONFIG_PATH}`);
+  if (flags['import-local']) {
+    const localImport = await runLocalImport(
+      { ...rt, apiKey: token, memoryId: picked.id },
+      flags,
+    );
+    console.log(`  local  : ${localImport.uploaded} migrated · ${localImport.skipped} skipped (${localImport.local_dir})`);
+  }
 }
 
 async function cmdLogin(rest) {
@@ -1406,7 +1612,9 @@ const HELP = `aw — Awareness Workbench CLI (AI Database, knowledge, multi-agen
 
 Cloud (no signup):
   aw start                          Create a cloud AI Database instantly (saved to ~/.awareness/config.json)
-  aw connect --token <awc_...>      Connect via one-time token (or aw_ API key)
+  aw connect --token <awc_...> [--import-local]  Connect via one-time token (or aw_ API key)
+  aw import-local [--local-dir <project>] [--dry-run] [--json]
+                                    Migrate local .awareness Markdown memories/cards into the connected cloud memory
   aw login                          Device-code browser login (existing account)
   aw claim --email <e> [--password <p>]  Bind email/password to the current account
   aw logout                         Remove local credentials
@@ -1438,6 +1646,7 @@ async function main() {
   switch (cmd) {
     case 'start':    await cmdStart(rest); break;
     case 'connect':  await cmdConnect(rest); break;
+    case 'import-local': await cmdImportLocal(rest); break;
     case 'login':    await cmdLogin(rest); break;
     case 'logout':   await cmdLogout(rest); break;
     case 'claim':    await cmdClaim(rest); break;

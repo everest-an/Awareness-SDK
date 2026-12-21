@@ -59,10 +59,16 @@ export function installationId({ homeDir = os.homedir(), env = process.env } = {
   return id;
 }
 
+export function sanitizeSource(value) {
+  const text = String(value ?? '').trim();
+  return /^[A-Za-z0-9._:-]{1,48}$/.test(text) ? text : 'setup_cli';
+}
+
 export function buildSetupCompletedEvent({
   mode = 'local',
   ides = [],
   version = '0.0.0',
+  source = 'setup_cli',
   installation = 'setup-unknown',
   now = new Date(),
 }) {
@@ -76,6 +82,7 @@ export function buildSetupCompletedEvent({
       tool_name: 'setup',
       success: 1,
       mode,
+      source: sanitizeSource(source),
       step_number: safeIdes.length,
       scope: safeIdes.slice(0, 4).join(',').slice(0, 100),
       daemon_version: version,
@@ -89,6 +96,7 @@ export async function sendSetupCompleted({
   mode = 'local',
   ides = [],
   version = '0.0.0',
+  source = 'setup_cli',
   disabled = false,
   env = process.env,
   fetchImpl = fetch,
@@ -105,6 +113,7 @@ export async function sendSetupCompleted({
     mode,
     ides,
     version,
+    source,
     installation: installationId({ env }),
     now,
   });

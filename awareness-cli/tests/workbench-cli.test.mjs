@@ -16,6 +16,7 @@ let port;
 let tmpDir;
 let configPath;
 let lastInsightsBody = null;
+let lastImportRequest = null;
 let lastContextUrl = null;
 let syncCards = [];
 let syncConflicts = [];
@@ -76,6 +77,15 @@ function startServer() {
       }
       if (req.method === "POST" && url.pathname === "/api/v1/memories/m1/content") {
         return send(200, { status: "ok", content_id: "c1" });
+      }
+      if (req.method === "POST" && url.pathname === "/api/v1/memories/m1/import") {
+        assert.equal(req.headers.authorization, "Bearer aw_test_key");
+        lastImportRequest = { contentType: req.headers["content-type"] || "", raw };
+        return send(200, { status: "queued", job_id: "job_import_1", filename: "awareness-local-export.jsonl" });
+      }
+      if (url.pathname === "/api/v1/memories/m0/import") {
+        lastImportRequest = { contentType: req.headers["content-type"] || "", raw };
+        return send(200, { status: "queued", job_id: "job_import_1" });
       }
       if (req.method === "GET" && url.pathname === "/api/v1/users/me") {
         return send(200, { id: "u1", name: "Guest", email: null, is_anonymous: true, has_password: false });
@@ -281,6 +291,58 @@ test("connect exchanges a signed token and rejects a bad token", async () => {
   const bad = await runCli(["connect", "--token", "awc.bad.token"]);
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /invalid_token/);
+});
+
+test("connect --import-local uploads local Markdown rows and skips duplicates", async () => {
+  const proj = await mkdtemp(join(tmpDir, "local-proj-"));
+  const memDir = join(proj, ".awareness", "memories");
+  const cardDir = join(proj, ".awareness", "knowledge", "decisions");
+  await mkdir(memDir, { recursive: true });
+  await mkdir(cardDir, { recursive: true });
+  await writeFile(
+    join(memDir, "2026-12-01_local-note.md"),
+    "---\nid: mem_1\ntitle: Local decision\ntags: [alpha, beta]\nsource: claude-code\n---\n\nWe decided to use PostgreSQL for audit logs.\n",
+  );
+  await writeFile(
+    join(cardDir, "card-1.md"),
+    "---\ntitle: Contract review rule\ncategory: decision\n---\n\nClient requires legal review before publishing.\n",
+  );
+
+  lastImportRequest = null;
+  const first = await runCli([
+    "connect", "--token", "awc.good.token", "--import-local", "--local-dir", proj, "--json",
+  ]);
+  assert.equal(first.code, 0, first.stderr);
+  const out = JSON.parse(first.stdout);
+  assert.equal(out.local_import.discovered, 2);
+  assert.equal(out.local_import.uploaded, 2);
+  assert.equal(out.local_import.local_dir, join(proj, ".awareness"));
+  assert.ok(lastImportRequest);
+  assert.match(lastImportRequest.contentType, /multipart\/form-data/);
+  assert.match(lastImportRequest.raw, /We decided to use PostgreSQL for audit logs/);
+  assert.match(lastImportRequest.raw, /Client requires legal review before publishing/);
+  assert.match(lastImportRequest.raw, /"migrated_from":"local"/);
+  assert.match(lastImportRequest.raw, /"title":"Local decision"/);
+
+  const second = await runCli(["import-local", "--local-dir", proj, "--json"]);
+  assert.equal(second.code, 0, second.stderr);
+  const out2 = JSON.parse(second.stdout);
+  assert.equal(out2.uploaded, 0);
+  assert.equal(out2.skipped, 2);
+});
+
+test("import-local --dry-run reports rows without uploading", async () => {
+  const proj = await mkdtemp(join(tmpDir, "local-dry-"));
+  const memDir = join(proj, ".awareness", "memories");
+  await mkdir(memDir, { recursive: true });
+  await writeFile(join(memDir, "note.md"), "# Dry run memory\n\nThis should stay local only.\n");
+  lastImportRequest = null;
+  const r = await runCli(["import-local", "--local-dir", proj, "--dry-run", "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.dry_run, true);
+  assert.equal(out.would_upload, 1);
+  assert.equal(lastImportRequest, null);
 });
 
 test("integrate writes MCP bridge config without embedding the API key", async () => {
