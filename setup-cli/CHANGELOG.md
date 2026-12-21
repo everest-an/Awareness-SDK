@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.2] - 2026-12-22
+
+### Added — attribution tag for setup
+
+- `--src <tag>` (or `AWARENESS_SOURCE`) records a short attribution tag on the
+  anonymous `onboarding_completed` event (`source` property), defaulting to
+  `setup_cli`. Values are sanitized to `[A-Za-z0-9._:-]{1,48}`.
+- The device-auth verification URL now forwards `&src=<tag>`, and the CLI auth
+  page can create an instant cloud workspace (attributed) and approve the CLI
+  in one step for first-time users.
+
 ## [0.6.1] - 2026-11-25
 
 ### Added — opt-out setup telemetry
