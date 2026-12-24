@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/everest-an/Awareness-Market.git"
+    "url": "git+https://github.com/everest-an/Awareness-SDK.git",
+    "directory": "local"
   },
   "type": "module",
   "bin": {
@@ -73,7 +74,7 @@
     "check:vector-drift": "node scripts/check-vector-drift.mjs"
   },
   "bugs": {
-    "url": "https://github.com/everest-an/Awareness-Market/issues"
+    "url": "https://github.com/everest-an/Awareness-SDK/issues"
   },
   "author": "Everest An <e@awareness.market> (https://awareness.market)",
   "maintainers": [
