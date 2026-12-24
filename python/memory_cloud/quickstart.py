@@ -102,7 +102,7 @@ def bootstrap_openai_injected_session(
             from openai import OpenAI
         except Exception as exc:  # pragma: no cover - runtime dependency guard
             raise RuntimeError(
-                "openai package is required. Install with: pip install awareness-memory-cloud[openai]"
+                "openai package is required. Install with: pip install awareness-sdk[openai]"
             ) from exc
 
         resolved_llm_base_url = llm_base_url or _env_or_default(

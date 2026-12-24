@@ -2,6 +2,14 @@
 
 ## [2.7.0] - 2026-12-24
 
+### Changed - distribution renamed to `awareness-sdk`
+
+- The Python SDK is now published from our own PyPI project `awareness-sdk`
+  (owner `Everest-An`) as version 2.7.0. `pip install awareness-sdk` installs
+  this SDK; the import package remains `memory_cloud`. The legacy
+  `awareness-memory-cloud` distribution belongs to an unrelated owner and is no
+  longer referenced by the website or docs.
+
 ### Added - multi-agent task protocol
 
 - `update_task_status()` accepts `expect_status` (CAS guard so a worker can

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/awareness-memory-cloud/"><img src="https://img.shields.io/pypi/v/awareness-memory-cloud?color=00d4ff&label=PyPI" alt="PyPI"/></a>
+  <a href="https://pypi.org/project/awareness-sdk/"><img src="https://img.shields.io/pypi/v/awareness-sdk?color=00d4ff&label=PyPI" alt="PyPI"/></a>
   <a href="https://www.npmjs.com/package/@awareness.market/memory-cloud"><img src="https://img.shields.io/npm/v/@awareness.market/memory-cloud?color=7b68ee&label=npm" alt="npm"/></a>
   <a href="https://www.npmjs.com/package/@awareness.market/local"><img src="https://img.shields.io/npm/v/@awareness.market/local?color=22c55e&label=local" alt="local"/></a>
   <a href="https://awareness.market"><img src="https://img.shields.io/badge/Cloud-awareness.market-5ce0d2" alt="Cloud"/></a>
@@ -89,7 +89,7 @@ Want cloud features later? `npx @awareness.market/setup --cloud`
 #### Python — `AwarenessInterceptor.wrap_openai()` / `.wrap_anthropic()`
 
 ```bash
-pip install awareness-memory-cloud
+pip install awareness-sdk
 ```
 
 ```python
@@ -237,7 +237,7 @@ Your machine                          Cloud (optional)
 |---------|-------------|---------|
 | [`@awareness.market/local`](https://www.npmjs.com/package/@awareness.market/local) | Local daemon + MCP server | `npx @awareness.market/local start` |
 | [`@awareness.market/setup`](https://www.npmjs.com/package/@awareness.market/setup) | CLI setup for all 13+ IDEs | `npx @awareness.market/setup` |
-| [`awareness-memory-cloud`](https://pypi.org/project/awareness-memory-cloud/) | Python SDK with interceptors | `pip install awareness-memory-cloud` |
+| [`awareness-sdk`](https://pypi.org/project/awareness-sdk/) | Python SDK with interceptors | `pip install awareness-sdk` |
 | [`@awareness.market/memory-cloud`](https://www.npmjs.com/package/@awareness.market/memory-cloud) | TypeScript SDK with interceptors | `npm i @awareness.market/memory-cloud` |
 | [`@awareness.market/openclaw-memory`](https://www.npmjs.com/package/@awareness.market/openclaw-memory) | OpenClaw plugin | `openclaw plugins install @awareness.market/openclaw-memory` |
 | [`@awareness.market/opencode-plugin`](https://www.npmjs.com/package/@awareness.market/opencode-plugin) | OpenCode plugin | `"plugin": ["@awareness.market/opencode-plugin"]` in `opencode.json` |
