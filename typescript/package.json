@@ -1,6 +1,6 @@
 {
   "name": "@awareness.market/memory-cloud",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "TypeScript SDK for Awareness Memory Cloud",
   "license": "Apache-2.0",
   "repository": {

@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.8.0] - 2026-12-24
+
+### Added - multi-agent task protocol
+
+- `updateTaskStatus()` now accepts `expectStatus` (CAS guard to claim a task),
+  `agentRole`, `handoff` (`{ goal, files, decisions, open_questions }`), and
+  `verifiedBy` (first verifier wins; later verifiers conflict).
+- Supports the new task statuses `open | claimed | doing | done | blocked |
+  failed`; legacy `pending | in_progress | completed` values remain accepted.
+
+## [2.7.0] - 2026-10-14
+
+### Changed - package scope migrated
+
+- Published as `@awareness.market/memory-cloud` (replacing the unavailable
+  `@awareness-sdk/memory-cloud` scope) with repository links updated.
+
 ## [2.6.0] - 2026-04-19
 
 ### Added — F-059 skill fields + F-060 client-side HyDE

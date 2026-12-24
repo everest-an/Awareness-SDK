@@ -323,6 +323,21 @@
       "name": "awareness_workspace_delete_file",
       "short_desc": "Delete a file from a sandbox workspace and refresh artifacts",
       "long_desc": "Delete a file from an agent workspace and refresh its artifact index.\n\nPARAMS: workspace_id (required), path (required), api_key."
+    },
+    {
+      "name": "awareness_trigger_create",
+      "short_desc": "Queue a reverse trigger for a remote computer (HyperCode / local runner)",
+      "long_desc": "Queue a reverse trigger for a remote computer. A local trigger runner on the target machine claims it and executes its configured command (e.g. HyperCode). Use session_id to keep repeated triggers in the same HyperCode conversation, and context to pass structured context (prior summary, task references, URLs) to the receiver. Optionally pass memory_id to wake the machine over the memory SSE stream.\n\nPARAMS: prompt (required), title, target_device_id, memory_id, session_id, context, trigger_type (default hypercode), payload, api_key."
+    },
+    {
+      "name": "awareness_trigger_list",
+      "short_desc": "List reverse triggers and their delivery/execution status",
+      "long_desc": "List recent reverse triggers with status, session_id, context, live progress, result and error. Filter by status, target_device_id or session_id.\n\nPARAMS: status, target_device_id, session_id, limit (default 20), api_key."
+    },
+    {
+      "name": "awareness_trigger_cancel",
+      "short_desc": "Cancel a queued or running reverse trigger",
+      "long_desc": "Cancel a queued, delivered or running reverse trigger.\n\nPARAMS: trigger_id (required), api_key."
     }
   ],
   "mcp_instructions": [

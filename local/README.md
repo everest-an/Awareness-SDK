@@ -175,6 +175,32 @@ in-flight work instead of killing the process:
 - Opt-in only: pass `--auto-update` (or set `AWARENESS_AUTO_UPDATE=1`) to check
   every 5 minutes. Defaults perform no registry checks.
 
+## Remote triggers (0.23.0+)
+
+A local daemon can receive Awareness triggers (for example from an Awareness
+agent or HyperCode) instead of only pushing memory. This is opt-in and disabled
+by default. Add a device identity and an argv command to `.awareness/config.json`:
+
+```json
+{
+  "cloud": { "enabled": true, "api_key": "aw_...", "memory_id": "<memory-id>" },
+  "device": { "id": "machine-2", "name": "Market room" },
+  "triggers": {
+    "enabled": true,
+    "poll_interval_sec": 10,
+    "command": ["hypercode", "run", "--prompt", "{prompt}"],
+    "timeout_sec": 600
+  }
+}
+```
+
+Triggers can carry `session_id` and `context`; placeholders `{session_id}` and
+`{context_json}` (plus `{prompt}`, `{title}`, `{trigger_id}`, `{trigger_type}`,
+`{device_id}`, `{memory_id}`, `{payload_json}`) are replaced before execution.
+The command is spawned directly with an argv array, never through a shell, and
+progress/result/output tail are reported back to Awareness. The daemon
+registers its device at startup and heartbeats every 30 seconds by default.
+
 ## Web Dashboard
 
 The daemon serves a local web UI at **<http://localhost:37800/>** — browse your

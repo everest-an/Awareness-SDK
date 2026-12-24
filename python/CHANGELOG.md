@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.7.0] - 2026-12-24
+
+### Added - multi-agent task protocol
+
+- `update_task_status()` accepts `expect_status` (CAS guard so a worker can
+  atomically claim a task), `agent_role`, `handoff`, and `verified_by` (first
+  verifier wins; later verifiers get a conflict). Existing call signatures
+  remain compatible.
+
+### Changed - client-side retrieval cache
+
+- `retrieve()` caches identical requests for 30 seconds by default to skip
+  repeated cross-region round trips. Configure with `AWARENESS_SDK_CACHE_TTL`
+  (seconds, `0` disables; `detail="debug"` bypasses the cache).
+
 ## [2.6.1] - 2026-10-13
 
 ### Fixed - the local daemon was named after a package that no longer exists

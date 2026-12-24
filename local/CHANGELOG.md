@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.23.0] - 2026-12-24
+
+### Added - F-114 remote triggers + F-116 device registration
+
+- The local daemon can now register itself as an Awareness device and claim
+  queued triggers over HTTPS (woken immediately by the memory SSE stream, with
+  a periodic poll fallback). Disabled by default; requires `triggers.enabled`
+  and an argv `triggers.command` (never a shell string).
+- Trigger placeholders: `{prompt}` `{title}` `{trigger_id}` `{trigger_type}`
+  `{device_id}` `{memory_id}` `{payload_json}` `{session_id}` `{context_json}`.
+  The same fields are injected as `AWARENESS_TRIGGER_*` environment variables.
+- Live progress is reported through `POST /agent-triggers/{id}/progress`
+  (throttled to ~1.5s) and final `done` / `failed` results through `/result`.
+- Device heartbeat (`POST /agent-devices/{id}/heartbeat`, default every 30s) and
+  device fields (`device.id`, `device.name`, `device.hypercode_path`,
+  `device.hypercode_version`) are reported for online/offline trigger guards.
+- The bundled `awareness-spec.json` now includes the F-112/F-113 workspace
+  tools (files, artifacts, runs) as well as trigger/device operations.
+
 ## [0.22.1] - 2026-11-02
 
 ### Docs — rolling upgrades in the package README

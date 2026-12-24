@@ -1430,6 +1430,10 @@ export async function apiCloudConnect(daemon, req, res) {
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
   daemon.config = config;
 
+  if (daemon.triggerRunner) {
+    try { daemon.triggerRunner.stop(); } catch { /* best-effort */ }
+    daemon.triggerRunner = null;
+  }
   if (daemon.cloudSync) {
     try { await daemon.cloudSync.stop(); } catch { /* best-effort */ }
   }
@@ -1440,6 +1444,7 @@ export async function apiCloudConnect(daemon, req, res) {
     daemon.cloudSync.start().catch((err) => {
       console.warn('[awareness-local] cloud sync start failed:', err.message);
     });
+    if (typeof daemon._attachTriggerRunner === 'function') daemon._attachTriggerRunner(config);
   } catch { /* CloudSync not available */ }
 
   return jsonResponse(res, { status: 'ok', cloud_enabled: true });
@@ -1452,6 +1457,10 @@ export async function apiCloudDisconnect(daemon, _req, res) {
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
   daemon.config = config;
 
+  if (daemon.triggerRunner) {
+    try { daemon.triggerRunner.stop(); } catch { /* best-effort */ }
+    daemon.triggerRunner = null;
+  }
   if (daemon.cloudSync) {
     try { await daemon.cloudSync.stop(); } catch { /* best-effort */ }
     daemon.cloudSync = null;

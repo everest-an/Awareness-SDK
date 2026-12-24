@@ -139,6 +139,8 @@ export class CloudSync {
     // Started via startPeerPrefetch() (opt-in) so existing deployments that
     // never call it keep identical behavior.
     this._prefetcher = createPeerPrefetcher({ cloudSync: this, indexer });
+    // F-114: optional hook for remote trigger runner (set by daemon).
+    this.onAgentTrigger = null;
   }
 
   _buildCtx() {
@@ -375,6 +377,11 @@ export class CloudSync {
       case 'task_created': case 'task_updated': {
         if (data.device_id === this.deviceId) return;
         try { await this._pullTask(data); } catch (err) { console.warn(`${LOG_PREFIX} SSE task pull failed:`, err.message); }
+        break;
+      }
+      case 'agent_trigger': {
+        // F-114: local runner wakes immediately (it still atomically claims).
+        try { await this.onAgentTrigger?.(data); } catch (err) { console.warn(`${LOG_PREFIX} SSE trigger handler failed:`, err.message); }
         break;
       }
       case 'heartbeat': break;

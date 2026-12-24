@@ -123,6 +123,7 @@ if (process.platform === 'win32') {
 import { MemoryStore } from './core/memory-store.mjs';
 import { Indexer } from './core/indexer.mjs';
 import { CloudSync } from './core/cloud-sync.mjs';
+import { RemoteTriggerRunner } from './core/remote-triggers.mjs';
 import { LocalMcpServer } from './mcp-server.mjs';
 import { runLifecycleChecks, validateTaskQuality, checkTaskDedup, validateCardQuality } from './core/lifecycle-manager.mjs';
 
@@ -153,6 +154,7 @@ export class AwarenessLocalDaemon {
     this.extractor = null;
     this.mcpServer = null;
     this.cloudSync = null;
+    this.triggerRunner = null;
     this.httpServer = null;
     this.watcher = null;
     // F-064 Phase 2 · External bindings routing table (site ↔ workspace ↔
@@ -221,6 +223,19 @@ export class AwarenessLocalDaemon {
    *   6. Write PID file
    *   7. Start fs.watch on memories dir
    */
+
+  _attachTriggerRunner(config) {
+    if (!this.cloudSync) return;
+    const cfg = config || this._loadConfig();
+    if (!this.triggerRunner) {
+      this.triggerRunner = new RemoteTriggerRunner(cfg, { logger: console });
+    }
+    this.cloudSync.onAgentTrigger = (data) => this.triggerRunner?.onEvent(data);
+    this.triggerRunner.start().catch((err) => {
+      console.warn('[awareness-local] remote trigger runner start failed:', err?.message || err);
+    });
+  }
+
   async start() {
     // SECURITY C4: Prevent unhandled rejections from crashing the daemon
     process.on('unhandledRejection', (err) => {
@@ -361,6 +376,7 @@ export class AwarenessLocalDaemon {
           this.cloudSync.start().catch((err) => {
             console.warn('[awareness-local] cloud sync start failed:', err.message);
           });
+          this._attachTriggerRunner(config);
         }
       } catch (err) {
         console.warn('[awareness-local] cloud sync init failed:', err.message);
@@ -497,6 +513,10 @@ export class AwarenessLocalDaemon {
     // Stop cloud sync — MUST await so in-flight fullSync() drains before
     // indexer.close() below. Pre-0.7.2 this was fire-and-forget and produced
     // the "database connection is not open" log flood.
+    if (this.triggerRunner) {
+      try { this.triggerRunner.stop(); } catch { /* best-effort */ }
+      this.triggerRunner = null;
+    }
     if (this.cloudSync) {
       try { await this.cloudSync.stop(); } catch { /* best-effort */ }
       this.cloudSync = null;
@@ -1208,6 +1228,7 @@ export class AwarenessLocalDaemon {
       // 1. Stop watchers & timers
       if (this.watcher) { this.watcher.close(); this.watcher = null; }
       if (this._reindexTimer) { clearTimeout(this._reindexTimer); this._reindexTimer = null; }
+      if (this.triggerRunner) { try { this.triggerRunner.stop(); } catch { /* best-effort */ } this.triggerRunner = null; }
       if (this.cloudSync) { try { await this.cloudSync.stop(); } catch { /* best-effort */ } this.cloudSync = null; }
 
       // F-055b P0 — also tear down the workspace-scanner watchers that
@@ -1296,6 +1317,7 @@ export class AwarenessLocalDaemon {
           const { CloudSync } = await import('./core/cloud-sync.mjs');
           this.cloudSync = new CloudSync(config, this.indexer, this.memoryStore);
           this.cloudSync.start().catch(() => {});
+          this._attachTriggerRunner(config);
         } catch { /* CloudSync not available */ }
       }
 

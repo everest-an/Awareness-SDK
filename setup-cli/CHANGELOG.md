@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.3] - 2026-12-24
+
+### Changed - refreshed bundled Awareness spec
+
+The bundled `awareness-spec.json` now includes the F-112/F-113 workspace tools
+(files, artifacts, runs) and the F-114/F-116 remote trigger, trigger-session and
+device registration/heartbeat operations. No CLI flag changes.
+
 ## [0.6.2] - 2026-12-22
 
 ### Added — attribution tag for setup
