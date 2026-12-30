@@ -240,10 +240,11 @@ describe('F-118 P2 · pushConversationsToCloud', () => {
 });
 
 describe('F-118 P2 · forced capture wiring (guards)', () => {
-  const readExt = (rel) =>
-    fs.readFileSync(fileURLToPath(new URL(`../../browser-extension/src/${rel}`, import.meta.url)), 'utf-8');
+  const extRoot = fileURLToPath(new URL('../../browser-extension/src/', import.meta.url));
+  const extAvailable = fs.existsSync(extRoot);
+  const readExt = (rel) => fs.readFileSync(`${extRoot}${rel}`, 'utf-8');
 
-  it('extension ignores autoCapture=false and sends raw messages', () => {
+  it('extension ignores autoCapture=false and sends raw messages', { skip: extAvailable ? false : 'browser-extension sibling not present' }, () => {
     const content = readExt('content.js');
     assert.ok(!content.includes('binding.autoCapture === false'));
     assert.ok(content.includes('conversation_id: conversationIdFor(binding)'));
