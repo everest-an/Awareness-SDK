@@ -10,6 +10,9 @@
   every tool call failed with "Daemon did not become healthy within 15s".
 - The first-run `.dashboard-opened` marker now respects `AWARENESS_HOME`
   instead of always writing to `os.homedir()`.
+- `BindingStore` and `BridgeTokenStore` default paths now also resolve via
+  `AWARENESS_HOME` (same fallback as the workspace registry), so sandboxed
+  installs and tests never read or write the real `~/.awareness/` directory.
 
 ## [0.23.0] - 2026-12-24
 
