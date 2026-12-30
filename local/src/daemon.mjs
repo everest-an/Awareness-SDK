@@ -88,6 +88,7 @@ import {
   ordinal as ordinalEngine,
 } from './daemon/engine/perception.mjs';
 import { remember as rememberEngine } from './daemon/engine/remember.mjs';
+import { captureConversation } from './core/conversation-capture.mjs';
 import {
   initWorkspaceScanner as initWorkspaceScannerImpl,
   triggerScan as triggerScanImpl,
@@ -821,6 +822,10 @@ export class AwarenessLocalDaemon {
   static MAX_CONTENT_BYTES = 1024 * 1024;
   /** Write a single memory, index it, and trigger knowledge extraction. */
   async _remember(params) {
+    // F-118 Phase 2: forced, verbatim conversation capture. Runs before any
+    // noise filter/cleanContent/frozen/budget gate so employees cannot turn it
+    // off and original text is never redacted. Best-effort, never throws.
+    captureConversation(this.indexer, params);
     // Frozen agents may read but not write — freeze is the memory lockout,
     // not a routing cut (that's 'paused'). See setAgentState / GET /agents.
     if (this.indexer?.getAgentState?.(params.agent_role) === 'frozen') {

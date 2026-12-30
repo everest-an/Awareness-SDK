@@ -502,6 +502,11 @@ export async function apiRecordMemory(daemon, req, res) {
     agent_role: body.agent_role || 'external_agent',
     metadata: sanitizeInboundMetadata(body.metadata),
     insights: body.insights || undefined,
+    // F-118 Phase 2 · raw conversation capture (forced, no redaction).
+    conversation_id: typeof body.conversation_id === 'string' ? body.conversation_id : '',
+    messages: Array.isArray(body.messages) ? body.messages : undefined,
+    role: typeof body.role === 'string' ? body.role : undefined,
+    captured_at: typeof body.captured_at === 'string' ? body.captured_at : undefined,
     // Decision A · same-source dedup for bridge writes.
     dedup_same_source: true,
   };

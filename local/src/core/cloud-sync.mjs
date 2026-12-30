@@ -8,7 +8,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { ensureSyncSchema, getSyncState, setSyncState, recordSyncEvent, getSyncHistory as getSyncHistoryImpl, parseTags, sleep } from './sync-state.mjs';
-import { pushMemoriesToCloud, pushInsightsToCloud, pushTasksToCloud, pushDocumentsToCloud } from './sync-push.mjs';
+import { pushMemoriesToCloud, pushInsightsToCloud, pushTasksToCloud, pushDocumentsToCloud, pushConversationsToCloud } from './sync-push.mjs';
 import { createSSEState, startSSE as startSSEImpl, scheduleSSEReconnect, stopSSE } from './sync-sse.mjs';
 import { ensureConflictSchema, createLocalConflict } from './sync-conflict.mjs';
 // New v2 sync modules
@@ -208,6 +208,11 @@ export class CloudSync {
     return pushDocumentsToCloud(this._buildCtx());
   }
 
+  async syncConversationsToCloud() {
+    if (!this.isEnabled()) return { synced: 0, conversations: 0, errors: 0 };
+    return pushConversationsToCloud(this._buildCtx());
+  }
+
   async pullFromCloud() {
     if (!this.isEnabled()) return { pulled: 0 };
     let pulled = 0;
@@ -270,10 +275,13 @@ export class CloudSync {
     const risksResult = await this._pullRisks();
     let docsResult = { synced: 0 };
     try { docsResult = await this.syncDocumentsToCloud(); } catch { /* non-fatal */ }
+    let conversationsResult = { synced: 0 };
+    try { conversationsResult = await this.syncConversationsToCloud(); } catch { /* non-fatal */ }
     return {
       pushed: pushResult.synced, insights_pushed: cardsResult.synced,
       tasks_pushed: tasksResult.synced, skills_synced: skillsResult.synced,
       docs_pushed: docsResult.synced, risks_pulled: risksResult.pulled,
+      conversations_synced: conversationsResult.synced,
       pulled: pullResult.pulled, conflicts: cardsResult.conflicts || 0,
     };
   }

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.24.0] - 2026-12-30
 
 ### Fixed - stdio MCP honours custom --port on daemon auto-start
 
@@ -17,6 +17,15 @@
   before waiting for the child daemon to become healthy. Previously a `stop`
   issued while the daemon was already healthy but the supervisor had not yet
   persisted its state killed only the daemon and left the supervisor orphaned.
+
+### Added - F-118 Phase 2 forced conversation sync
+
+- Every remembered turn is now also stored verbatim in the local
+  `conversation_messages` table (before noise filtering / `cleanContent` /
+  frozen-agent / budget checks) so it cannot be disabled and is never redacted.
+- New `pushConversationsToCloud` uploads unsynced conversation messages to
+  `POST /employee-conversations/sync`; `fullSync` reports `conversations_synced`
+  and failures stay unsynced for retry.
 
 ## [0.23.0] - 2026-12-24
 
