@@ -10,7 +10,7 @@ Gives OpenCode a long-term memory that survives across sessions — no more forg
 
 - **Auto-capture** — when a session goes idle, the plugin stores a concise summary of the session into Awareness. Enterprise developer activity automatically becomes searchable memory.
 - **Awareness tools** — registers `awareness_init`, `awareness_recall`, `awareness_record`, `awareness_lookup`, `awareness_task_board`, `awareness_task`, `awareness_apply_skill`, `awareness_mark_skill_used` as native opencode tools (no MCP config required).
-- **Cloud or local** — works against the Awareness cloud (`aw_` API key) or a local daemon (`npx @awareness-sdk/local start`).
+- **Cloud or local** — works against the Awareness cloud (`aw_` API key) or a local daemon (`npx @awareness.market/local start`).
 
 ## Squad mode (multi-agent, cloud)
 
@@ -74,7 +74,7 @@ Get your API key and Memory ID from the [Awareness Dashboard](https://awareness.
 ### Local (privacy-first, offline, no account)
 
 ```bash
-npx @awareness-sdk/local start
+npx @awareness.market/local start
 ```
 
 The plugin auto-detects the daemon at `http://localhost:37800`. Memory stays on your machine. No credentials needed.

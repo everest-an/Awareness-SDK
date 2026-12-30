@@ -124,7 +124,7 @@ function registerSetupTool(config: PluginConfig) {
                 },
                 {
                   method: "Local daemon (privacy-first, offline)",
-                  command: "npx @awareness-sdk/local start",
+                  command: "npx @awareness.market/local start",
                   description: "Memory stays on your machine. No account needed.",
                 },
               ],

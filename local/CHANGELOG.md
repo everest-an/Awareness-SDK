@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed - stdio MCP honours custom --port on daemon auto-start
+
+- `buildDaemonStartArgs()` now forwards the resolved port (`--port`) to
+  `awareness-local start`. Previously `awareness-local mcp --port 39781`
+  spawned the daemon on the default 37800 while the proxy polled 39781, so
+  every tool call failed with "Daemon did not become healthy within 15s".
+- The first-run `.dashboard-opened` marker now respects `AWARENESS_HOME`
+  instead of always writing to `os.homedir()`.
+
 ## [0.23.0] - 2026-12-24
 
 ### Added - F-114 remote triggers + F-116 device registration

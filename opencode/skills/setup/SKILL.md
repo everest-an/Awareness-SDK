@@ -37,7 +37,7 @@ export AWARENESS_BASE_URL="https://awareness.market/api/v1"
 ## Local (privacy-first, offline, no account)
 
 ```bash
-npx @awareness-sdk/local start
+npx @awareness.market/local start
 ```
 
 The plugin auto-detects the local daemon at http://localhost:37800. Memory stays on your machine.

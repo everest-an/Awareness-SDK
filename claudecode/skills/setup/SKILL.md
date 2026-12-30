@@ -70,14 +70,14 @@ If no credentials found at all:
     ```
     Awareness Memory is not configured. You have two options:
 
-    1. Start local daemon: npx @awareness-sdk/local start
+    1. Start local daemon: npx @awareness.market/local start
        (Run this in a separate terminal, then re-run /awareness-memory:setup)
 
     2. Connect to cloud: Continue with browser authentication below
 
     Which option? (local/cloud) [cloud]:
     ```
-  - If "local" → tell user to run `npx @awareness-sdk/local start` in another terminal and re-run setup. Stop here.
+  - If "local" → tell user to run `npx @awareness.market/local start` in another terminal and re-run setup. Stop here.
   - If "cloud" or empty → proceed to Step 2.
 
 ---
