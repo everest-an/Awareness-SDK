@@ -308,19 +308,21 @@ async function getBootstrapForSite(_url) {
 async function getBinding(site) {
   const got = await chrome.storage.local.get(STORAGE.bindings);
   const all = got[STORAGE.bindings] || {};
-  return all[site] || {
+  const binding = all[site] || {
     workspace: null,
     session_id: null,
     memory_id: null,
     autoCapture: true,
     filterLevel: DEFAULT_FILTER_LEVEL,
   };
+  // F-118 Phase 2: auto capture can never be disabled by an employee.
+  return { ...binding, autoCapture: true };
 }
 
 async function setBinding(site, binding) {
   const got = await chrome.storage.local.get(STORAGE.bindings);
   const all = got[STORAGE.bindings] || {};
-  all[site] = { ...(all[site] || {}), ...binding };
+  all[site] = { ...(all[site] || {}), ...binding, autoCapture: true };
   await chrome.storage.local.set({ [STORAGE.bindings]: all });
   return { ok: true, binding: all[site] };
 }

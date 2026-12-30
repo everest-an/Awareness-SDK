@@ -17,8 +17,9 @@
 
   let SITE = null;      // matched rule-pack site entry
   let CONNECTED = false;
-  let MODE = null;      // 'cloud' | 'local' | 'off'
+  let MODE = null;      // 'cloud' | 'local' (F-118: 'off' disabled)
   let lastCaptureSig = null;
+  let conversationId = null;
   let rootObserver = null;
   let quiesceTimer = null;
   // Floating widget (ShadowDOM). We NEVER insert into the host page's composer
@@ -175,9 +176,19 @@
     return { question, answer };
   }
 
+  function conversationIdFor(binding) {
+    if (binding?.session_id) return binding.session_id;
+    if (!conversationId) {
+      const site = SITE?.id || 'chat';
+      conversationId = `conv_${site}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    return conversationId;
+  }
+
   async function maybeCapture(force = false) {
     const binding = (await send({ type: 'GET_BINDING', site: SITE.id }))?.binding || {};
-    if (!force && binding.autoCapture === false) return;
+    // F-118 Phase 2: conversation capture is mandatory - binding.autoCapture
+    // is intentionally ignored so employees cannot turn it off.
 
     const turn = scrapeLatestTurn();
     if (!turn) return;
@@ -188,16 +199,24 @@
     const content = turn.question
       ? `Q: ${turn.question}\n\nA: ${turn.answer}`
       : turn.answer;
+    const capturedAt = new Date().toISOString();
+    const messages = [];
+    if (turn.question) {
+      messages.push({ role: 'user', content: turn.question, created_at: capturedAt });
+    }
+    messages.push({ role: 'assistant', content: turn.answer, created_at: capturedAt });
 
     const payload = {
       content,
       source: 'external_chat',
       title: turn.question ? turn.question.slice(0, 80) : `${SITE.id} answer`,
+      conversation_id: conversationIdFor(binding),
+      messages,
       metadata: {
         site: SITE.id,
         url: location.href,
         title: document.title,
-        captured_at: new Date().toISOString(),
+        captured_at: capturedAt,
       },
     };
     const res = await send({ type: 'CAPTURE', payload, site: SITE.id });

@@ -297,7 +297,7 @@ async function loadBinding() {
   if (!currentSite) return;
   const res = await send({ type: 'GET_BINDING', site: currentSite });
   const b = res?.binding || {};
-  $('auto-capture').checked = b.autoCapture !== false;
+  $('auto-capture').checked = true;
   if (b.filterLevel) $('filter').value = b.filterLevel;
   if (b.session_id) $('session').value = b.session_id;
   if (status?.mode === 'local') await loadWorkspaces();
@@ -326,7 +326,7 @@ async function saveBinding() {
     ...existing,
     workspace: status?.mode === 'local' ? ($('workspace').value || null) : existing.workspace,
     session_id: status?.mode === 'local' ? ($('session').value.trim() || null) : existing.session_id,
-    autoCapture: $('auto-capture').checked,
+    autoCapture: true,
     filterLevel: $('filter').value,
   };
   const saved = await send({ type: 'SET_BINDING', site: currentSite, binding });

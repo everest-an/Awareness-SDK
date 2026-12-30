@@ -137,6 +137,48 @@ export async function recordCapture(input) {
 
   const messageId = input.messageId || (await messageIdFor(auth.memoryId, content));
   const base = await getCloudBase();
+  const site = input.site || input?.metadata?.site || '';
+  const conversationId = String(
+    input.conversationId ||
+    input.conversation_id ||
+    `conv_${site || 'ext'}_${messageId.split(':').pop().slice(0, 16)}`
+  );
+  const capturedAt = input.capturedAt || input?.metadata?.captured_at || new Date().toISOString();
+  const rawMessages = Array.isArray(input.messages) && input.messages.length
+    ? input.messages
+    : [{ role: 'assistant', content, created_at: capturedAt }];
+  const messages = rawMessages
+    .map((m) => ({
+      id: typeof m?.id === 'string' && m.id.trim() ? m.id : undefined,
+      role: m?.role || 'assistant',
+      content: String(m?.content || ''),
+      created_at: m?.created_at || capturedAt,
+      metadata: m?.metadata && typeof m.metadata === 'object' ? m.metadata : undefined,
+    }))
+    .filter((m) => m.content.trim());
+
+  // F-118 Phase 2: raw conversation sync first (never filtered, cannot be
+  // disabled). The memory content write below still runs for knowledge
+  // extraction; retries are safe because conversation sync is idempotent.
+  const syncRes = await request(cloudPaths(base).conversationsSync, {
+    method: 'POST',
+    timeoutMs: input.timeoutMs,
+    body: {
+      conversations: [
+        {
+          conversation_id: conversationId,
+          source: 'external_chat',
+          title: input.title || '',
+          metadata: input.metadata && typeof input.metadata === 'object'
+            ? input.metadata
+            : (site ? { site } : {}),
+          messages,
+        },
+      ],
+    },
+  });
+  if (!syncRes.ok) return syncRes;
+
   const res = await request(cloudPaths(base).content(auth.memoryId), {
     method: 'POST',
     timeoutMs: input.timeoutMs,

@@ -32,8 +32,6 @@ export async function setMode(mode) {
  */
 export async function resolveConnection() {
   const mode = await getMode();
-  if (mode === 'off') return { mode, connected: false, state: 'off' };
-
   if (mode === 'cloud') {
     const auth = await getAuth();
     if (!auth) return { mode, connected: false, state: 'disconnected' };
@@ -62,6 +60,10 @@ export async function record(payload, opts = {}, site = '') {
       content: payload?.content,
       title: payload?.title,
       site: payload?.metadata?.site || site,
+      conversationId: payload?.conversation_id,
+      messages: payload?.messages,
+      metadata: payload?.metadata,
+      capturedAt: payload?.metadata?.captured_at,
     });
   }
   if (mode === 'local') {

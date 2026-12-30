@@ -4,6 +4,16 @@ All notable changes to the extension. Format: `## [version] — date`,
 grouped Added / Changed / Fixed. User-visible wording (what *you* see), not just
 "fix X".
 
+## [Unreleased]
+
+### Changed — F-118 Phase 2 对话级同步（强制、原文）
+
+- **自动记录问答不可关闭**：弹窗复选框固定勾选并禁用；绑定保存强制
+  `autoCapture: true`；内容脚本不再因 `autoCapture === false` 跳过捕获。
+- **对话原文同步**：每轮问答附带 `conversation_id` 与 user/assistant 原文消息，
+  云端模式先写入 `POST /api/v1/employee-conversations/sync`（不脱敏、不经过内容
+  过滤），再走既有 `/memories/{id}/content` 做知识抽取。
+
 ## [0.4.0] — 2026-11-24 · 网页记忆（保存你正在看的页面）
 
 ### Added

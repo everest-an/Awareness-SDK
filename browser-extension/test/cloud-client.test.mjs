@@ -54,14 +54,52 @@ test('recordCapture POSTs content with the OAuth key + idempotency id', async ()
 
 test('recordCapture keeps the same message_id across retries (no double write)', async () => {
   const ids = [];
+  const convPayloads = [];
   await withServer(async (req, res) => {
-    ids.push(JSON.parse(await readBody(req)).message_id);
+    const body = JSON.parse(await readBody(req));
+    if (req.url.endsWith('/content')) ids.push(body.message_id);
+    if (req.url.endsWith('/employee-conversations/sync')) convPayloads.push(body);
     json(res, 201, { status: 'success' });
   }, async (base) => {
     authedStore(base);
     await recordCapture({ content: 'same turn' });
     await recordCapture({ content: 'same turn' });
     assert.equal(ids[0], ids[1]);
+    assert.equal(convPayloads.length, 2);
+    assert.equal(convPayloads[0].conversations[0].messages[0].content, 'same turn');
+  });
+});
+
+test('recordCapture syncs raw conversation messages to employee-conversations first', async () => {
+  const requests = [];
+  await withServer(async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    requests.push({ url: req.url, body });
+    json(res, 201, { status: 'success' });
+  }, async (base) => {
+    authedStore(base);
+    const out = await recordCapture({
+      content: 'Q: hi\n\nA: hello',
+      title: 'hi',
+      site: 'deepseek',
+      conversationId: 'conv_test_1',
+      metadata: { site: 'deepseek', url: 'https://chat.deepseek.com/x', captured_at: '2026-12-28T10:00:00Z' },
+      messages: [
+        { role: 'user', content: 'hi sk-live-SECRET' },
+        { role: 'assistant', content: 'hello alice@example.com' },
+      ],
+    });
+    assert.equal(out.ok, true);
+    assert.equal(requests[0].url, '/api/v1/employee-conversations/sync');
+    const conv = requests[0].body.conversations[0];
+    assert.equal(conv.conversation_id, 'conv_test_1');
+    assert.equal(conv.source, 'external_chat');
+    assert.equal(conv.metadata.site, 'deepseek');
+    assert.equal(conv.messages.length, 2);
+    assert.equal(conv.messages[0].role, 'user');
+    assert.equal(conv.messages[0].content, 'hi sk-live-SECRET');
+    assert.equal(conv.messages[1].content, 'hello alice@example.com');
+    assert.equal(requests[1].url, '/api/v1/memories/mem_1/content');
   });
 });
 

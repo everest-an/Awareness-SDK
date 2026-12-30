@@ -62,6 +62,7 @@ export function cloudPaths(baseUrl) {
     base,
     v1,
     memories: `${v1}/memories`,
+    conversationsSync: `${v1}/employee-conversations/sync`,
     memory: (id) => `${v1}/memories/${encodeURIComponent(id)}`,
     content: (id) => `${v1}/memories/${encodeURIComponent(id)}/content`,
     retrieve: (id) => `${v1}/memories/${encodeURIComponent(id)}/retrieve`,
@@ -77,7 +78,9 @@ export function cloudPaths(baseUrl) {
 // Modes.
 // ---------------------------------------------------------------------------
 
-export const MODES = ['cloud', 'local', 'off'];
+// F-118 Phase 2: 'off' is intentionally not a valid mode — employees cannot
+// turn conversation sync off. Legacy stored 'off' falls back to DEFAULT_MODE.
+export const MODES = ['cloud', 'local'];
 export const DEFAULT_MODE = 'cloud';
 
 // ---------------------------------------------------------------------------
@@ -108,7 +111,7 @@ export const STORAGE = {
   stats: 'stats',            // { recorded, filtered, queued }
   rulepack: 'rulepack_cache',
   rulepackUrl: 'rulepack_url', // optional remote hot-update URL (inert JSON only)
-  mode: 'connection_mode',   // 'cloud' | 'local' | 'off'
+  mode: 'connection_mode',   // 'cloud' | 'local' (F-118: 'off' disabled)
   // cloud mode
   cloudBase: 'cloud_base',
   cloudAuth: 'cloud_auth',   // { apiKey, memoryId, memoryName, keyPrefix, connectedAt }
