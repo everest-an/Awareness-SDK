@@ -13,6 +13,10 @@
 - `BindingStore` and `BridgeTokenStore` default paths now also resolve via
   `AWARENESS_HOME` (same fallback as the workspace registry), so sandboxed
   installs and tests never read or write the real `~/.awareness/` directory.
+- The supervisor now binds its control port and persists `supervisor.json`
+  before waiting for the child daemon to become healthy. Previously a `stop`
+  issued while the daemon was already healthy but the supervisor had not yet
+  persisted its state killed only the daemon and left the supervisor orphaned.
 
 ## [0.23.0] - 2026-12-24
 

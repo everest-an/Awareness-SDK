@@ -198,13 +198,20 @@ export class Supervisor {
       projectDir: this.projectDir,
       port: this.port,
     });
-    const healthy = await this._waitHealthy(30_000);
-    if (!healthy) {
-      await this.stopChild(this.child);
-      throw new Error('supervisor: initial child did not become healthy');
+    // Bind the control server and persist state BEFORE waiting for the child
+    // to become healthy. The child's /healthz can answer before this supervisor
+    // finishes persisting supervisor.json — if a caller runs `stop` in that
+    // window it only sees daemon.pid, kills the child, and leaves this
+    // supervisor orphaned forever. Persisting first closes that race.
+    try {
+      await this._listenControl();
+      this._persist();
+      const healthy = await this._waitHealthy(30_000);
+      if (!healthy) throw new Error('supervisor: initial child did not become healthy');
+    } catch (err) {
+      await this.stop().catch(() => {});
+      throw err;
     }
-    await this._listenControl();
-    this._persist();
     if (this.autoUpdate) {
       this.timer = setInterval(() => {
         if (!this.shuttingDown && this.backoff.canAttempt(this.now())) this.checkNow();
